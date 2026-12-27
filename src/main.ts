@@ -12,9 +12,16 @@ async function bootstrap() {
     }),
   );
 
-  if (process.env.FRONTEND_URL) {
+  const corsOrigins = (
+    process.env.CORS_ORIGINS ?? process.env.FRONTEND_URL ?? ''
+  )
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  if (corsOrigins.length > 0) {
     app.enableCors({
-      origin: process.env.FRONTEND_URL,
+      origin: corsOrigins,
       credentials: true,
     });
   }

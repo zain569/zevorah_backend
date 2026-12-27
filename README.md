@@ -61,8 +61,11 @@ $ npm run test:cov
 
 Configure `DATABASE_URL`, `JWT_SECRET`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USER`,
 `MAIL_APP_PASSWORD`, `MAIL_FROM`, and `FRONTEND_URL`. `JWT_SECRET` must be at
-least 32 bytes; generate one with `openssl rand -hex 32`. `FRONTEND_URL` must
-be the exact React app origin. Set `NODE_ENV=production` for Secure cookies.
+least 32 bytes; generate one with `openssl rand -hex 32`. `FRONTEND_URL` is the
+frontend URL used for email verification links. Set `CORS_ORIGINS` to a
+comma-separated list of exact frontend origins allowed to make credentialed
+requests; if omitted, it defaults to `FRONTEND_URL`. Set `NODE_ENV=production`
+for Secure cookies.
 For a frontend on a different site (not merely another subdomain), set
 `AUTH_COOKIE_SAME_SITE=none`; this requires HTTPS. The default is `lax`.
 
