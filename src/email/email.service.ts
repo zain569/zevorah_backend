@@ -1,40 +1,52 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 
 import { ConfigService } from '@nestjs/config';
-import * as nodemailer from 'nodemailer';
-
-import { Transporter } from 'nodemailer';
+import { Resend } from 'resend';
 
 @Injectable()
 export class EmailService implements OnModuleInit {
-  private transporter: Transporter;
+  private resend?: Resend;
+  private fromEmail?: string;
   private readonly logger = new Logger(EmailService.name);
 
   constructor(private readonly configService: ConfigService) {}
 
-  onModuleInit() {
-    const port = Number(this.configService.get<string>('MAIL_PORT') ?? 587);
-    this.transporter = nodemailer.createTransport({
-      host: this.configService.get<string>('MAIL_HOST'),
-      port,
-      secure: port === 465,
-      auth: {
-        user: this.configService.get<string>('MAIL_USER'),
-        pass: this.configService.get<string>('MAIL_APP_PASSWORD'),
-      },
-    });
+  onModuleInit(): void {
+    const apiKey = this.configService.get<string>('RESEND_API_KEY')?.trim();
+    this.fromEmail = this.configService
+      .get<string>('RESEND_FROM_EMAIL')
+      ?.trim();
+
+    this.resend = apiKey ? new Resend(apiKey) : undefined;
   }
 
   async sendEmail(to: string, subject: string, html: string) {
+    if (!this.resend || !this.fromEmail) {
+      const missing = [
+        !this.resend && 'RESEND_API_KEY',
+        !this.fromEmail && 'RESEND_FROM_EMAIL',
+      ].filter(Boolean);
+
+      this.logger.error(
+        `Email sending failed: missing required configuration: ${missing.join(', ')}`,
+      );
+      return false;
+    }
+
     try {
-      const info = await this.transporter.sendMail({
-        from: this.configService.get<string>('MAIL_FROM'),
+      const { data, error } = await this.resend.emails.send({
+        from: this.fromEmail,
         to,
         subject,
         html,
       });
 
-      this.logger.log(`Email sent successfully: ${info.messageId}`);
+      if (error) {
+        this.logger.error(`Email sending failed: ${error.message}`);
+        return false;
+      }
+
+      this.logger.log(`Email sent successfully: ${data.id}`);
 
       return true;
     } catch (error) {

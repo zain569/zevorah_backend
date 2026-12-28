@@ -59,10 +59,11 @@ $ npm run test:cov
 
 ## User registration and login
 
-Configure `DATABASE_URL`, `JWT_SECRET`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USER`,
-`MAIL_APP_PASSWORD`, `MAIL_FROM`, and `FRONTEND_URL`. `JWT_SECRET` must be at
-least 32 bytes; generate one with `openssl rand -hex 32`. `FRONTEND_URL` is the
-frontend URL used for email verification links. Set `CORS_ORIGINS` to a
+Configure `DATABASE_URL`, `JWT_SECRET`, `RESEND_API_KEY`,
+`RESEND_FROM_EMAIL`, and `FRONTEND_URL`. The Resend sender address must be
+verified in your Resend account. `JWT_SECRET` must be at least 32 bytes;
+generate one with `openssl rand -hex 32`. `FRONTEND_URL` is the frontend URL
+used for email verification links. Set `CORS_ORIGINS` to a
 comma-separated list of exact frontend origins allowed to make credentialed
 requests; if omitted, it defaults to `FRONTEND_URL`. Set `NODE_ENV=production`
 for Secure cookies.
