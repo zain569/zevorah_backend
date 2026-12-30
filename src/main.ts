@@ -4,10 +4,13 @@ import { AppModule } from './app.module.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
-  const allowedOrigins = (process.env.FRONTEND_URL ?? 'http://localhost:5173')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
+  const allowedOrigins = [
+    ...(process.env.FRONTEND_URL ?? 'http://localhost:5173')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+    'https://zoverah-frontend.netlify.app',
+  ];
   app.enableCors({ origin: allowedOrigins, credentials: true });
   app.useGlobalPipes(
     new ValidationPipe({
