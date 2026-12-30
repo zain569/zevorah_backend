@@ -1,197 +1,158 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# ZEVORAH backend — Phase 1
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+This NestJS app keeps the existing Neon/PostgreSQL connection and adds admin-only
+authentication. Customer accounts and customer authentication are not included.
+TypeORM schema synchronization and automatic migrations are disabled.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## Structure
 
-## Description
+- `src/admin/`: admin entity, setup/login/logout/password APIs, DTO validation,
+  setup-key guard, JWT/session guard, and authentication service.
+- `src/database/migrations/`: the admin tables migration. It is registered but
+  is **not run automatically**.
+- `src/database/data-source.ts`: TypeORM CLI configuration; requires the direct
+  Neon URL for manual migration commands.
+- `src/email/`: reusable Resend service and HTML template renderer.
+- `src/app.module.ts`: existing Neon connection plus the Phase 1 modules.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## Environment
 
-## Project setup
+Set these in `.env` or the deployment environment:
 
-```bash
-$ npm install
-```
+- `DATABASE_URL`: existing Neon app connection string.
+- `DATABASE_URL_UNPOOLED`: direct Neon connection string, only for migration CLI.
+- `JWT_SECRET`: at least 32 bytes of random secret material.
+- `JWT_ACCESS_TOKEN_TTL_SECONDS`: optional integer, defaults to `900`.
+- `ADMIN_SETUP_KEY`: secret required in the `x-admin-setup-key` header for the
+  one-time setup route. It is never stored in source code or the database.
+- `RESEND_API_KEY` and `RESEND_FROM_EMAIL`: required when sending email.
+- `SAFEPAY_ENV`: `sandbox` or `production`.
+- `SAFEPAY_API_KEY`, `SAFEPAY_SECRET_KEY`, and `SAFEPAY_WEBHOOK_SECRET`:
+  backend-only Safepay credentials.
+- `BACKEND_PUBLIC_URL`: public backend origin used for Safepay return URLs.
+- `FRONTEND_URL`: frontend origin (or comma-separated allowed origins).
 
-## Compile and run the project
+The supplied setup key is stored only in the ignored local `.env`; use a
+high-entropy key in production because a fixed numeric key has limited entropy.
+Call setup only from a trusted tool/backend and never expose its key in the
+frontend. Do not commit `.env`. The Resend credentials were not present in the
+current environment after the previous cleanup; provide them again before
+sending mail.
 
-```bash
-# development
-$ npm run start
+## Database migration
 
-# watch mode
-$ npm run start:dev
+`src/database/migrations/1800000000000-CreateAdminAuthTables.ts` creates:
 
-# production mode
-$ npm run start:prod
-```
+- `admins`: UUID, email, password hash, created and updated timestamps. A
+  database index enforces one admin account and unique case-insensitive email.
+- `admin_sessions`: one row per access token, used for logout and revocation.
+- `admin_setup_state`: a durable setup-complete marker so public setup stays
+  disabled even if the admin row is later removed manually.
 
-## Run tests
-
-```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
-```
-
-## User registration and login
-
-Configure `DATABASE_URL`, `JWT_SECRET`, `RESEND_API_KEY`,
-`RESEND_FROM_EMAIL`, and `FRONTEND_URL`. The Resend sender address must be
-verified in your Resend account. `JWT_SECRET` must be at least 32 bytes;
-generate one with `openssl rand -hex 32`. `FRONTEND_URL` is the frontend URL
-used for email verification links. Set `CORS_ORIGINS` to a
-comma-separated list of exact frontend origins allowed to make credentialed
-requests; if omitted, it defaults to `FRONTEND_URL`. Set `NODE_ENV=production`
-for Secure cookies.
-For a frontend on a different site (not merely another subdomain), set
-`AUTH_COOKIE_SAME_SITE=none`; this requires HTTPS. The default is `lax`.
-
-### Authentication endpoints
-
-- `POST /auth/register`: `{ "firstName", "lastName", "email", "password",
-"confirmPassword" }`; passwords must be 12–72 UTF-8 bytes because bcrypt has a
-  72-byte input limit. The password is
-  bcrypt-hashed, the role is always `CUSTOMER`, and welcome and verification
-  messages are sent. Mail failure does not roll back registration; see
-  `emailSent` in the response.
-- `POST /auth/verify-email`: `{ "token" }` from the verification email.
-- `POST /auth/resend-verification`: `{ "email" }`; returns a generic response.
-- `POST /auth/login`: `{ "email", "password" }`. Verified active accounts
-  receive a 15-minute access JWT and a 7-day refresh JWT in HttpOnly cookies.
-- `POST /auth/refresh`: rotates the refresh JWT and its database session.
-- `POST /auth/logout`: revokes the refresh session and clears auth/CSRF cookies.
-- `GET /auth/me`: current authenticated user's safe profile.
-- `GET /auth/csrf`: returns a CSRF token for clients that reloaded the page.
-- `POST /auth/forgot-password`: `{ "email" }`; always returns a generic message.
-- `POST /auth/verify-reset-otp`: `{ "email", "otp" }`; returns a one-time
-  `resetToken` only after a valid, unexpired OTP.
-- `POST /auth/reset-password`: `{ "email", "resetToken", "newPassword",
-"confirmPassword" }`.
-- `POST /auth/change-password`: `{ "currentPassword", "newPassword",
-"confirmNewPassword" }`; requires authentication and CSRF protection.
-
-The browser must send requests with `credentials: 'include'`. For cookie-based
-mutations, first call `GET /auth/csrf`, then send its cookie and token in the
-`X-CSRF-Token` header. This is required for login as well. After login or token
-refresh, use the newly returned CSRF token for subsequent mutations. Access and
-refresh tokens are never returned in JSON. Auth and OTP endpoints are
-rate-limited; the default throttler uses in-memory counters, so multi-instance
-deployments need shared rate-limit storage.
-
-### Profiles and admin users
-
-- `GET /users/profile`, `PATCH /users/profile` (first/last name only), and
-  `PATCH /users/change-email` (verification link sent to the new address).
-- Admin-only `GET /users` supports `page`, `limit`, `search`, `role`,
-  `accountStatus`, and `sortOrder=ASC|DESC`; it includes aggregate user counts.
-- Admin-only `GET /users/:id`, `PATCH /users/:id/status`, and
-  `DELETE /users/:id` with `{ "confirm": true }`.
-
-Users can only modify their own profile. User removal is a soft deactivation;
-related order/payment history is not cascaded. The last active admin cannot be
-deactivated or removed, and an admin cannot remove their own account. Roles
-cannot be changed through customer-facing APIs. Provision the initial admin
-through a trusted database operation.
-
-The additive migration is at
-`src/database/migrations/1798390000000-AddAuthSecurity.ts` and has **not** been
-applied. After reviewing it against a Neon development branch, run migrations
-using the direct/unpooled `DATABASE_URL_UNPOOLED`, not the pooled app URL.
-
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+The migration has **not** been executed. Apply it only after confirming the
+target Neon branch and setting `DATABASE_URL_UNPOOLED`:
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+npm run migration:show
+npm run migration:run
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+The app uses `synchronize: false` and `migrationsRun: false`; starting it does not
+alter the database. Admin API calls that need these tables will fail until the
+migration is applied.
 
-## Observability
+## Storefront setup
 
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
+The storefront checkout stays disabled until a shipping policy is saved. After
+the database migrations are applied, sign in at `/admin`, open **Content**, and
+include a policy such as this in the settings JSON:
 
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
+```json
+{
+  "shipping": {
+    "fee": 300,
+    "freeShippingThreshold": 5000
+  }
+}
+```
 
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
+Set `freeShippingThreshold` to `null` to always charge the configured fee.
+Checkout recalculates shipping and discounts on the backend; the values shown
+in the browser are informational until the order is created.
 
-To add it to this project, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
+## Safepay hosted checkout
+
+The storefront offers Cash on Delivery and Safepay hosted checkout. Safepay
+shows the payment instruments enabled for the merchant account; card or payment
+credentials are entered only on Safepay. The backend calculates the order
+amount, creates the payment session, and returns a hosted checkout URL.
+
+Set the Safepay credentials and URLs above in the backend environment only.
+`BACKEND_PUBLIC_URL` must be reachable by Safepay for redirect and webhook
+delivery; use a public HTTPS URL outside local sandbox development. Register
+`https://<backend-origin>/api/payments/safepay/webhook` in the Safepay merchant
+dashboard. Never add Safepay credentials to frontend environment variables.
+
+Before deploying this feature, verify the target database branch and apply the
+new migration manually:
 
 ```bash
-$ npx @nestjs/observe link
+npm run migration:show
+npm run migration:run
 ```
 
-It installs `@nestjs/observe`, wires it into `AppModule` and `main.ts`, and writes the app key and secret into `.env`, which every `nest start` script (`start`, `start:dev`, `start:debug`) then loads. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
+The Safepay return endpoint verifies the provider's signed redirect but never
+marks an order paid. Only a valid HMAC-SHA512 webhook whose tracker, order
+reference, currency, and amount match the order can change its payment status
+to `PAID`. Duplicate webhook events are ignored. Test the complete flow with
+Safepay sandbox credentials and test payment instruments before enabling
+production mode.
 
-Or do it by hand:
+## Admin APIs
+
+- `POST /api/admin/setup`: initial admin only. JSON body: `email`, `password`;
+  requires `x-admin-setup-key`. It cannot create a second admin.
+- `POST /api/admin/login`: JSON body: `email`, `password`. Returns a short-lived
+  Bearer access token and safe admin fields only.
+- `POST /api/admin/logout`: requires `Authorization: Bearer <token>`; revokes
+  that token's session.
+- `PATCH /api/admin/change-password`: requires Bearer token and JSON body
+  `currentPassword`, `newPassword`. It revokes all admin sessions, requiring a
+  fresh login.
+
+Passwords must be 12–72 UTF-8 bytes and are hashed with bcrypt. JWTs use HS256,
+an expiration, and a database-backed session ID. Login and setup are rate
+limited; request validation rejects unknown fields and malformed email values.
+There is no public admin registration endpoint.
+The built-in rate limiter is in-memory and per instance; multi-instance
+deployments need a shared throttling store or an edge rate limit.
+
+## Email
+
+Import `EmailModule` and inject `EmailService` to send future messages:
+
+```ts
+await emailService.sendBrandedEmail('person@example.com', {
+  title: 'Your message',
+  preheader: 'A short preview',
+  paragraphs: ['Plain text paragraphs are safely escaped into the template.'],
+});
+```
+
+`sendEmail` is also available for trusted custom HTML. Resend API errors are
+logged without recipient or credential data and are returned as service errors.
+
+## Run and test
 
 ```bash
-$ npm install @nestjs/observe
+npm install
+npm run build
+npm test
+npm run start:dev
 ```
 
-Then follow the [setup guide](https://docs.nestjs.com/observability/sdk) - it takes a single import and an app key.
-
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+`postman/ZEVORAH-Admin-Phase-1.postman_collection.json` contains requests for
+setup, second-setup rejection, login validation, password change, and logout.
+Set the collection variables before use. Run it against a disposable database
+after applying the migration; the migration must remain unapplied until you
+explicitly choose to run it.
