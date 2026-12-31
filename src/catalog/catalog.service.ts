@@ -292,13 +292,13 @@ export class CatalogService {
       }
     }
     const notification = `Order ${result.order.orderNumber} has been placed. Total: PKR ${result.order.total}.`;
-    if (result.order.email) await this.sendOptionalEmail(result.order.email, 'Your ZEVORAH order is placed', [
-      notification,
-      `Tracking token: ${result.trackingToken}`,
-      paymentMethod === 'COD'
-        ? 'Payment method: Cash on Delivery.'
-        : 'Payment method: Safepay. Payment is pending provider confirmation.',
-    ]);
+    if (paymentMethod === 'COD' && result.order.email) {
+      await this.sendOptionalEmail(result.order.email, 'Your ZEVORAH order is placed', [
+        notification,
+        `Tracking token: ${result.trackingToken}`,
+        'Payment method: Cash on Delivery.',
+      ]);
+    }
     const adminEmail = this.configService.get<string>('ORDER_NOTIFICATION_EMAIL')?.trim();
     if (adminEmail) await this.sendOptionalEmail(adminEmail, 'New ZEVORAH order', [
       notification,

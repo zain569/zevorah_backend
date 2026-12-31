@@ -67,15 +67,18 @@ function makeService(
   const configService = {
     get: vi.fn((key: string) => configValues[key]),
   };
+  const emailService = { sendBrandedEmail: vi.fn().mockResolvedValue('email-test') };
   const service = new SafepayService(
     configService as unknown as ConfigService,
     orders as unknown as Repository<Order>,
     dataSource as unknown as DataSource,
+    emailService as never,
   );
   return {
     coupon,
     couponRepository,
     dataSource,
+    emailService,
     historyRepository,
     manager,
     order,
@@ -140,7 +143,9 @@ describe('SafepayService', () => {
   });
 
   it('marks an order paid only after a signed matching payment event', async () => {
-    const { dataSource, order, orders, service } = makeService();
+    const { dataSource, emailService, order, orders, service } = makeService({
+      order: { email: 'customer@example.test' },
+    });
     const { rawBody, signature } = signedWebhook({
       token: 'event-test',
       type: 'payment.succeeded',
@@ -159,6 +164,10 @@ describe('SafepayService', () => {
     expect(order.paymentStatus).toBe('PAID');
     expect(orders.save).toHaveBeenCalledWith(order);
     expect(dataSource.transaction).toHaveBeenCalledOnce();
+    expect(emailService.sendBrandedEmail).toHaveBeenCalledWith(
+      'customer@example.test',
+      expect.objectContaining({ title: `Payment confirmed for order ${order.orderNumber}` }),
+    );
   });
 
   it('ignores a duplicate signed webhook event', async () => {
@@ -206,8 +215,9 @@ describe('SafepayService', () => {
   });
 
   it('restores reserved stock and coupon use when Safepay checkout is cancelled', async () => {
-    const { coupon, order, orders, product, productRepository, service } = makeService({
+    const { coupon, emailService, order, orders, product, productRepository, service } = makeService({
       order: {
+        email: 'customer@example.test',
         items: [{ productId: 'product-test', name: 'Scent', sku: 'SCENT', image: '', size: '', unitPrice: 1250, quantity: 2, lineTotal: 2500 }],
         couponCode: 'SAVE',
       },
@@ -226,6 +236,10 @@ describe('SafepayService', () => {
     expect(coupon.usedCount).toBe(0);
     expect(productRepository.save).toHaveBeenCalledOnce();
     expect(orders.save).toHaveBeenCalledWith(order);
+    expect(emailService.sendBrandedEmail).toHaveBeenCalledWith(
+      'customer@example.test',
+      expect.objectContaining({ title: `Payment not completed for order ${order.orderNumber}` }),
+    );
   });
 
   it('returns to payment status when a cancellation redirect arrives after a verified payment', async () => {

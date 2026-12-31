@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { DataSource, Repository } from 'typeorm';
+import { EmailService } from '../email/email.service.js';
 import { Coupon, InventoryHistory, OrderStatusHistory } from '../catalog/platform.entity.js';
 import { Order } from '../catalog/order.entity.js';
 import { Product } from '../catalog/product.entity.js';
@@ -20,6 +21,11 @@ type SafepayConfig = {
   environment: SafepayEnvironment;
   secretKey: string;
   webhookSecret: string;
+};
+
+type CancellationOutcome = {
+  wasPaid: boolean;
+  cancelledOrder: Pick<Order, 'email' | 'orderNumber' | 'total'> | null;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -34,6 +40,7 @@ export class SafepayService {
     private readonly configService: ConfigService,
     @InjectRepository(Order) private readonly orders: Repository<Order>,
     private readonly dataSource: DataSource,
+    private readonly emailService: EmailService,
   ) {}
 
   async createCheckout(orderId: string, total: string): Promise<string> {
@@ -156,13 +163,23 @@ export class SafepayService {
     const validOrderId = orderId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(orderId)
       ? orderId
       : undefined;
-    const wasPaid = validOrderId
+    const cancellation = validOrderId
       ? await this.cancelPendingOrder(validOrderId)
-      : false;
-    if (wasPaid && validOrderId) {
+      : { wasPaid: false, cancelledOrder: null };
+    if (cancellation.wasPaid && validOrderId) {
       const resultUrl = new URL('/payment/result', frontendUrl);
       resultUrl.searchParams.set('orderId', validOrderId);
       return { url: resultUrl.toString(), statusCode: 302 };
+    }
+
+    const cancelledCustomerEmail = cancellation.cancelledOrder?.email;
+    if (cancellation.cancelledOrder && cancelledCustomerEmail) {
+      const order = cancellation.cancelledOrder;
+      await this.sendPaymentEmail(cancelledCustomerEmail, `Payment not completed for order ${order.orderNumber}`, [
+        `We couldn’t complete payment for order ${order.orderNumber}. The order has been cancelled and no payment was confirmed.`,
+        `Order total: PKR ${order.total}.`,
+        'You can return to checkout and place the order again if you still want these items.',
+      ]);
     }
 
     const checkoutUrl = new URL('/checkout', frontendUrl);
@@ -171,17 +188,19 @@ export class SafepayService {
     return { url: checkoutUrl.toString(), statusCode: 302 };
   }
 
-  private async cancelPendingOrder(orderId: string): Promise<boolean> {
+  private async cancelPendingOrder(orderId: string): Promise<CancellationOutcome> {
     return this.dataSource.transaction(async (manager) => {
       const orders = manager.getRepository(Order);
       const order = await orders.findOne({
         where: { id: orderId },
         lock: { mode: 'pessimistic_write' },
       });
-      if (!order || order.paymentMethod !== 'SAFEPAY') return false;
-      if (order.paymentStatus === 'PAID') return true;
+      if (!order || order.paymentMethod !== 'SAFEPAY') {
+        return { wasPaid: false, cancelledOrder: null };
+      }
+      if (order.paymentStatus === 'PAID') return { wasPaid: true, cancelledOrder: null };
       if (order.status !== 'PENDING' || order.paymentStatus !== 'PENDING' || order.stockRestoredAt) {
-        return false;
+        return { wasPaid: false, cancelledOrder: null };
       }
 
       for (const item of order.items) {
@@ -223,7 +242,10 @@ export class SafepayService {
         toStatus: 'CANCELLED',
         note: order.cancellationReason,
       });
-      return false;
+      return {
+        wasPaid: false,
+        cancelledOrder: { email: order.email, orderNumber: order.orderNumber, total: order.total },
+      };
     });
   }
 
@@ -263,7 +285,7 @@ export class SafepayService {
     const eventId = this.eventId(payload.token, rawBody);
     const eventType = this.eventType(payload.type, notification?.type);
 
-    return this.dataSource.transaction(async (manager) => {
+    const outcome = await this.dataSource.transaction(async (manager) => {
       const insertedEvents = await manager.query(
         `INSERT INTO "safepay_webhook_events" ("event_id", "event_type")
          VALUES ($1, $2)
@@ -272,7 +294,7 @@ export class SafepayService {
         [eventId, eventType],
       );
       if (!Array.isArray(insertedEvents) || insertedEvents.length === 0) {
-        return { received: true, duplicate: true };
+        return { result: { received: true, duplicate: true }, paidOrder: null };
       }
 
       const paymentData = notification ?? data;
@@ -280,7 +302,7 @@ export class SafepayService {
         ? notification.state === 'PAID'
         : eventType === 'payment.succeeded' && data.state === 'TRACKER_ENDED';
       if (!isPaidEvent) {
-        return { received: true, duplicate: false };
+        return { result: { received: true, duplicate: false }, paidOrder: null };
       }
 
       const tracker = paymentData.tracker;
@@ -296,7 +318,7 @@ export class SafepayService {
       });
       if (!order || order.paymentMethod !== 'SAFEPAY') {
         this.logger.warn('Verified Safepay payment event did not match a pending store order');
-        return { received: true, duplicate: false };
+        return { result: { received: true, duplicate: false }, paidOrder: null };
       }
 
       const receivedAmount = Number(paymentData.amount);
@@ -309,12 +331,38 @@ export class SafepayService {
         throw new BadRequestException('Safepay payment amount does not match the order');
       }
 
-      if (order.paymentStatus !== 'PAID') {
+      const paidOrder = order.paymentStatus !== 'PAID'
+        ? { email: order.email, orderNumber: order.orderNumber, total: order.total }
+        : null;
+      if (paidOrder) {
         order.paymentStatus = 'PAID';
         await manager.getRepository(Order).save(order);
       }
-      return { received: true, duplicate: false };
+      return { result: { received: true, duplicate: false }, paidOrder };
     });
+    const paidCustomerEmail = outcome.paidOrder?.email;
+    if (outcome.paidOrder && paidCustomerEmail) {
+      const order = outcome.paidOrder;
+      await this.sendPaymentEmail(paidCustomerEmail, `Payment confirmed for order ${order.orderNumber}`, [
+        `Safepay confirmed payment for order ${order.orderNumber}.`,
+        `Amount paid: PKR ${order.total}.`,
+        'Thank you for shopping with ZEVORAH.',
+      ]);
+    }
+    return outcome.result;
+  }
+
+  private async sendPaymentEmail(to: string, title: string, paragraphs: string[]): Promise<void> {
+    try {
+      await this.emailService.sendBrandedEmail(to, {
+        title,
+        preheader: title,
+        paragraphs,
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'unknown email error';
+      this.logger.error(`Safepay payment email delivery failed (${reason})`);
+    }
   }
 
   private getConfig(): SafepayConfig {
